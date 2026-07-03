@@ -1,0 +1,68 @@
+[workspace]
+members = [
+    "circuits",
+    "framework",
+    "relayer",
+]
+# `spike/` is intentionally NOT a member — it is a standalone Phase-0
+# feasibility crate pinned to a newer Sonobe rev with its own
+# [patch.crates-io]; keeping it separate avoids forcing the new arkworks
+# basis on the (not-yet-migrated) framework/circuits/relayer crates.
+exclude = ["spike"]
+resolver = "2"
+
+# ── Vendored arkworks patch set (carried over from spike/, Phase 0) ───────────
+# Sonobe `main` (rev 63f2930) builds against arkworks GIT versions, not the
+# crates.io 0.5.0 releases, and is hard-wired to the flyingnobita r1cs-std fork
+# (`joint_scalar_mul_be` API). These patches pin a consistent 0.5.0-era graph
+# and redirect r1cs-std to our VENDORED+PATCHED copy (the SW point-at-infinity
+# fix that cleared the Phase 0 decider gate — see vendor/r1cs-std).
+[patch.crates-io]
+# ark-groth16 vendored from rev b3b4a15 (the commit Sonobe pins), with its
+# `algebra` git deps pinned to 598a5fb — cargo won't let a [patch] repoint a
+# branch-tracking git dep to an older rev, so vendoring was the only fix.
+ark-groth16 = { path = "vendor/ark-groth16" }
+
+# Arkworks pinned to the repo HEADs as of Sonobe 63f2930's date (2026-02-19) so
+# the graph resolves to the consistent 0.5.0-era set Sonobe actually built
+# against (algebra 598a5fb · snark branch HEAD 845ce9d · std 73dcad0 ·
+# poly-commit a05ec99).
+ark-ff = { git = "https://github.com/arkworks-rs/algebra", rev = "598a5fb" }
+ark-ec = { git = "https://github.com/arkworks-rs/algebra", rev = "598a5fb" }
+ark-serialize = { git = "https://github.com/arkworks-rs/algebra", rev = "598a5fb" }
+ark-poly = { git = "https://github.com/arkworks-rs/algebra", rev = "598a5fb" }
+# snark left branch-tracking (no rev) to share one source with groth16's and
+# r1cs-std's `snark.git` branch refs — branch HEAD is stable at 845ce9d.
+ark-relations = { git = "https://github.com/arkworks-rs/snark" }
+ark-snark = { git = "https://github.com/arkworks-rs/snark" }
+ark-crypto-primitives = { git = "https://github.com/flyingnobita/crypto-primitives", rev = "f559264" }
+# VENDORED+PATCHED from flyingnobita/r1cs-std_yelhousni @ b4bab0c
+# ("perf/sw-updated"): joint_scalar_mul_be in
+# groups/curves/short_weierstrass/mod.rs lacked a zero-scalar/∞ correction
+# (incomplete formulae) → wrong witness on the CycleFold Pedersen commit of
+# sparse witnesses (SNARKVerificationFail). Rewritten to delegate to
+# scalar_mul_le + complete SW addition.
+ark-r1cs-std = { path = "vendor/r1cs-std" }
+ark-std = { git = "https://github.com/arkworks-rs/std", rev = "73dcad0" }
+ark-poly-commit = { git = "https://github.com/arkworks-rs/poly-commit", rev = "a05ec99" }
+
+# Curve crates also need git versions
+ark-bn254 = { git = "https://github.com/arkworks-rs/algebra", rev = "598a5fb" }
+ark-grumpkin = { git = "https://github.com/arkworks-rs/algebra", rev = "598a5fb" }
+ark-pallas = { git = "https://github.com/arkworks-rs/algebra", rev = "598a5fb" }
+ark-vesta = { git = "https://github.com/arkworks-rs/algebra", rev = "598a5fb" }
+ark-mnt4-298 = { git = "https://github.com/arkworks-rs/algebra", rev = "598a5fb" }
+ark-mnt6-298 = { git = "https://github.com/arkworks-rs/algebra", rev = "598a5fb" }
+
+# ark-groth16 (b3b4a15) pulls ark-crypto-primitives via a direct git URL (not
+# crates.io), so [patch.crates-io] can't reach it. Redirect it to the same
+# flyingnobita fork to unify the graph onto one crypto-primitives copy.
+[patch."https://github.com/arkworks-rs/crypto-primitives.git"]
+ark-crypto-primitives = { git = "https://github.com/flyingnobita/crypto-primitives", rev = "f559264" }
+
+# The flyingnobita crypto-primitives fork depends on ark-r1cs-std via this git
+# URL directly, so [patch.crates-io] above can't reach it. Redirect the git
+# source to the same vendored path so the whole graph unifies onto our patched
+# r1cs-std (otherwise two FpVar copies → AbsorbGadget trait-impl mismatch).
+[patch."https://github.com/flyingnobita/r1cs-std_yelhousni"]
+ark-r1cs-std = { path = "vendor/r1cs-std" }

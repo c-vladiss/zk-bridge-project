@@ -1,0 +1,5 @@
+# Parent-level ignores (each subproject also has its own .gitignore)
+.DS_Store
+**/.DS_Store
+.claude/
+*.log

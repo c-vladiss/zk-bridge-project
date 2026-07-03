@@ -1,0 +1,13 @@
+[profile.default]
+src = "src"
+out = "out"
+libs = ["lib"]
+
+remappings = [
+    "@openzeppelin/=lib/openzeppelin-contracts/",
+]
+
+# Allow the integration test to read the exported prover artifacts
+# (real proof + public inputs) from the sibling `artifacts/` dir.
+fs_permissions = [{ access = "read", path = "../artifacts/" }]
+# See more config options https://github.com/foundry-rs/foundry/blob/master/crates/config/README.md#all-options

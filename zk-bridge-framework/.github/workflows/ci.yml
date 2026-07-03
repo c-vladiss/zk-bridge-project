@@ -1,0 +1,86 @@
+name: CI
+
+# Build + test the Rust workspace and the Foundry contracts, then build the
+# relayer image and publish it to GHCR (on push to main / version tags).
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:   # manual "Run workflow" button (also lets docker run on demand)
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # ── Rust workspace: framework + circuits + relayer (fast tests only) ──────────
+  rust:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.95.0
+      - uses: Swatinem/rust-cache@v2
+      - name: Build workspace
+        run: cargo build --workspace --release
+      - name: Test workspace (heavy IVC tests are #[ignore]d)
+        run: cargo test --workspace
+
+  # ── Foundry contracts: build + tests (incl. real-proof integration if present)
+  contracts:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: contracts
+    steps:
+      - uses: actions/checkout@v4
+      - uses: foundry-rs/foundry-toolchain@v1
+      - name: forge build
+        run: forge build
+      - name: forge test
+        run: forge test -vv
+
+  # ── Relayer image → GHCR (only on version tags or manual dispatch) ────────────
+  #
+  # The image build compiles the full arkworks/Sonobe stack from scratch, which
+  # is too heavy to run on every push. Build + publish deliberately: push a tag
+  # (`git tag v0.1 && git push --tags`) or use the Actions "Run workflow" button.
+  docker:
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    needs: [rust, contracts]
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - name: Log in to GHCR
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Image metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ github.repository_owner }}/zk-bridge-relayer
+          tags: |
+            type=ref,event=branch
+            type=ref,event=pr
+            type=semver,pattern={{version}}
+            type=sha
+      - name: Build + push relayer image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile
+          push: ${{ github.event_name != 'pull_request' }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

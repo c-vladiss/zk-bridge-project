@@ -1,0 +1,114 @@
+[package]
+name = "spike"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+# Standalone Phase-0 feasibility crate (its own workspace + patch set), so
+# it can pin a NEWER Sonobe rev than the rest of the repo without forcing
+# the new arkworks/GR1CS basis onto the not-yet-migrated crates.
+#
+# Purpose: confirm the HyperNova + Groth16 EVM decider over BN254/Grumpkin
+# (KZG/Pedersen) actually VERIFIES on Sonobe `main` (63f2930). The pinned
+# `9414c45` rev produced `SNARKVerificationFail` on a trivial circuit; this
+# crate tests whether the year-newer rev (post arkworks/GR1CS migration,
+# #228) fixes it.
+[workspace]
+
+[dependencies]
+# Sonobe `main` HEAD (post GR1CS migration, fixed decider transcript).
+folding-schemes = { git = "https://github.com/privacy-scaling-explorations/sonobe", rev = "63f2930" }
+
+# Arkworks — versions match Sonobe; the [patch.crates-io] below redirects
+# them to the same git revisions Sonobe `main` requires.
+ark-ff          = { version = "^0.5.0", default-features = false }
+ark-ec          = { version = "^0.5.0", default-features = false }
+ark-bn254       = { version = "^0.5.0", default-features = false, features = ["curve"] }
+ark-grumpkin    = { version = "^0.5.0", default-features = false }
+ark-relations   = { version = "^0.5.0", default-features = false }
+ark-r1cs-std    = { version = "^0.5.0", default-features = false }
+ark-groth16     = { version = "^0.5.0", default-features = false, features = ["parallel"] }
+ark-serialize   = { version = "^0.5.0", default-features = false }
+ark-std         = { version = "^0.5.0", default-features = false }
+
+rand = "0.8"
+
+[features]
+parallel = [
+    "ark-ff/parallel",
+    "ark-ec/parallel",
+    "ark-groth16/parallel",
+    "folding-schemes/parallel",
+]
+
+# Phase-0 diagnostic: skips the DeciderEthCircuit's CycleFold section (Pedersen
+# commitments + non-native cf_r1cs enforce, on_chain.rs steps 4-5). If the
+# decider VERIFIES with this feature but FAILS without it, the unsatisfied-
+# witness bug is in that section. Also shrinks the circuit to run on a laptop.
+light-test = ["folding-schemes/light-test"]
+
+# ── Mirror of Sonobe main's [patch.crates-io] (rev 63f2930) ───────────────────
+# Sonobe `main` builds against arkworks GIT versions, not the crates.io
+# 0.5.0 releases. These must match exactly or the arkworks crates resolve to
+# two incompatible copies (git vs crates.io) and fail to compile/link.
+[patch.crates-io]
+# ark-groth16 vendored locally from rev b3b4a15 (the commit Sonobe pins), with
+# its `algebra` git deps pinned to 598a5fb. Upstream b3b4a15 tracks algebra's
+# default branch, which has drifted to 0.6.0 — and cargo won't let a [patch]
+# repoint a branch-tracking git dep to an older rev, so the only fix is to
+# vendor the crate and pin its deps directly.
+ark-groth16 = { path = "../vendor/ark-groth16" }
+
+# Required dependencies for latest ark-groth16.
+# NOTE: Sonobe main leaves the arkworks git deps UNPINNED, so they have since
+# drifted to v0.6.0 (incompatible with the ^0.5.0 requirements). We pin each
+# to the repo HEAD as of Sonobe 63f2930's date (2026-02-19) so the graph
+# resolves to the consistent 0.5.0-era set Sonobe actually built against:
+#   algebra 598a5fb (2025-12-28, last 0.5.0 line)  · snark 845ce9d (2025-09-12)
+#   std 73dcad0 (matches the r1cs-std fork's pin)   · poly-commit a05ec99 (0.5.0)
+ark-ff = { git = "https://github.com/arkworks-rs/algebra", rev = "598a5fb" }
+ark-ec = { git = "https://github.com/arkworks-rs/algebra", rev = "598a5fb" }
+ark-serialize = { git = "https://github.com/arkworks-rs/algebra", rev = "598a5fb" }
+ark-poly = { git = "https://github.com/arkworks-rs/algebra", rev = "598a5fb" }
+# snark left branch-tracking (no rev) to share one source with groth16's and
+# r1cs-std's `snark.git` branch refs — its branch HEAD is stable at 845ce9d
+# (Sep 2025), so this resolves consistently without forcing a rev split.
+ark-relations = { git = "https://github.com/arkworks-rs/snark" }
+ark-snark = { git = "https://github.com/arkworks-rs/snark" }
+ark-crypto-primitives = { git = "https://github.com/flyingnobita/crypto-primitives", rev = "f559264" }
+# Vendored from flyingnobita/r1cs-std_yelhousni @ b4bab0c ("perf/sw-updated"),
+# the rev Sonobe 63f2930 pins. Sonobe is hard-wired to this fork's API
+# (`joint_scalar_mul_be`; the AbsorbGadget signatures the flyingnobita crypto-
+# primitives fork matches), so stock upstream r1cs-std does NOT compile against it.
+# PATCH: `joint_scalar_mul_be` in groups/curves/short_weierstrass/mod.rs lacked a
+# zero-scalar/∞ correction (incomplete formulae) → wrong witness on the decider's
+# CycleFold Pedersen commit of sparse witnesses (SNARKVerificationFail). Rewrote
+# it to delegate to the correct `scalar_mul_le` + complete SW addition.
+ark-r1cs-std = { path = "../vendor/r1cs-std" }
+ark-std = { git = "https://github.com/arkworks-rs/std", rev = "73dcad0" }
+ark-poly-commit = { git = "https://github.com/arkworks-rs/poly-commit", rev = "a05ec99" }
+
+# Curve crates also need git versions
+ark-bn254 = { git = "https://github.com/arkworks-rs/algebra", rev = "598a5fb" }
+ark-grumpkin = { git = "https://github.com/arkworks-rs/algebra", rev = "598a5fb" }
+ark-pallas = { git = "https://github.com/arkworks-rs/algebra", rev = "598a5fb" }
+ark-vesta = { git = "https://github.com/arkworks-rs/algebra", rev = "598a5fb" }
+ark-mnt4-298 = { git = "https://github.com/arkworks-rs/algebra", rev = "598a5fb" }
+ark-mnt6-298 = { git = "https://github.com/arkworks-rs/algebra", rev = "598a5fb" }
+
+# ark-groth16 (b3b4a15) pulls ark-crypto-primitives via a direct git URL (not
+# crates.io), so [patch.crates-io] can't reach it — and that unpinned dep has
+# drifted to a 0.6.0-era commit (imports `SmallFp`, needs algebra 0.6.0).
+# Redirect it to the same flyingnobita fork Sonobe uses (0.5.0-compatible),
+# which also unifies the graph onto one crypto-primitives copy.
+[patch."https://github.com/arkworks-rs/crypto-primitives.git"]
+ark-crypto-primitives = { git = "https://github.com/flyingnobita/crypto-primitives", rev = "f559264" }
+
+# The flyingnobita crypto-primitives fork depends on ark-r1cs-std via this git
+# URL directly (not crates.io), so [patch.crates-io] above can't reach it. Without
+# this, crypto-primitives keeps using the unvendored git fork while everything
+# else uses our vendored+patched path copy → two `FpVar` instances → AbsorbGadget
+# trait-impl mismatch. Redirect the git source to the same vendored path so the
+# whole graph unifies onto our patched r1cs-std.
+[patch."https://github.com/flyingnobita/r1cs-std_yelhousni"]
+ark-r1cs-std = { path = "../vendor/r1cs-std" }

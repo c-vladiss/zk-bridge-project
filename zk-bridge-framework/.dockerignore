@@ -1,0 +1,22 @@
+# Build output (6.9 GB) — never send to the daemon
+target/
+spike/target/
+
+# VCS + editor
+.git/
+.gitignore
+**/*.swp
+.DS_Store
+
+# Foundry contracts are not needed to build the relayer binary
+contracts/lib/
+contracts/out/
+contracts/cache/
+
+# Benchmark + local artifacts (params are COPYed explicitly in the Dockerfile)
+bench-results/
+
+# Docs / CI (not build inputs)
+*.md
+.github/
+docker-compose.yml

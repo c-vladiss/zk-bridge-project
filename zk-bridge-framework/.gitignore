@@ -1,0 +1,11 @@
+/target
+.env
+/contracts/cache
+/contracts/broadcast
+/contracts/out
+/bench-results
+/spike/target
+# Generated proving-param blobs (bake into image / publish as release asset)
+params/*.bin
+# Local backup of the param bundle pulled off the ceremony VM (multi-GB)
+params-backup/

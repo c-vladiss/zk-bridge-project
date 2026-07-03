@@ -1,0 +1,37 @@
+[package]
+name = "relayer"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+# Framework traits and types
+framework  = { path = "../framework" }
+circuits   = { path = "../circuits" }
+
+# Async runtime
+tokio      = { version = "1", features = ["full"] }
+
+# Ethereum RPC. The destination submits signed transactions (local signing via
+# a PRIVATE_KEY-derived wallet); the source is read-only.
+# Pinned to the 0.8 line: alloy-primitives went 0.8 → 1.x without a 0.9,
+# and Sonobe's transitive alloy-primitives is already 0.8.x, so this
+# stays in lockstep with the rest of the workspace.
+alloy-provider  = { version = "0.8" }
+alloy-transport-http = { version = "0.8" }
+alloy-sol-types = { version = "0.8" }   # ABI encoding for ProofEncoder
+alloy-primitives = { version = "0.8" }  # Address, B256, U256
+alloy-rpc-types      = { version = "0.8" }   # Log, Block, Transaction types
+alloy-network        = { version = "0.8" }   # EthereumWallet (local tx signing)
+alloy-signer-local   = { version = "0.8" }   # PrivateKeySigner from PRIVATE_KEY
+
+# Transport client — async-trait used by SourceChain/DestinationVerifier.
+reqwest     = { version = "0.12", default-features = false }
+async-trait = "0.1"
+
+# Error handling
+thiserror  = "1"
+anyhow     = "1"
+
+# Logging
+tracing            = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }

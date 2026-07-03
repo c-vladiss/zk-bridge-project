@@ -1,0 +1,20 @@
+# Local run of the relayer image.
+#
+#   docker compose build      # build the image from ./Dockerfile
+#   docker compose up         # run with settings from .env
+#
+# Or pull the CI-published image instead of building:
+#   image: ghcr.io/<owner>/zk-bridge-relayer:main
+#
+# All runtime config is env-driven (see .env.example / README §6.5); nothing is
+# baked into the image except the proving-parameter bundle (params/).
+services:
+  relayer:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: zk-bridge-relayer:local
+    env_file: .env
+    environment:
+      RUST_LOG: ${RUST_LOG:-info}
+    restart: unless-stopped
