@@ -14,7 +14,7 @@ The framework is realised in four Cargo crates and one Foundry project:
 | Per-chain ZK          | `circuits/`    | Concrete `ChainCircuit` / `EventCircuit` implementations                                                                                                   |
 | Off-chain runtime     | `relayer/`     | RPC source, destination submitter, ABI encoder, polling main loop                                                                                          |
 | On-chain              | `contracts/`   | `BridgeSource.sol`, `BridgeDest.sol`, `WrappedETH.sol` (Foundry)                                                                                           |
-| Cryptographic backend | (external dep) | Sonobe HyperNova folding (CCS) over BN254/Grumpkin with KZG commitments + final event step + Groth16/BN254 decider, hidden behind the prover trait surface |
+| Cryptographic backend | (external dep) | Sonobe Nova-CycleFold folding over BN254/Grumpkin with KZG commitments + final event step + Groth16/BN254 decider, hidden behind the prover trait surface |
 
 Cross-crate dependencies are strictly downward: `circuits` and `relayer`
 depend on `framework`; `framework` depends on nothing else in the
@@ -24,36 +24,33 @@ without touching the other layers.
 
 ---
 
-> **Status — target architecture (spec, not yet built).** This document
-> describes the _thesis target architecture_ and its cryptographic stack:
-> HyperNova multi-folding over CCS on the **BN254/Grumpkin** cycle with **KZG**
-> commitments, with the **event-inclusion relation co-folded into the same
-> accumulator** and a **single Groth16/BN254 decider** wrapping the whole
-> accumulator into one proof cheap to verify on the EVM (~280k gas). Its headline
-> property is **no per-circuit trusted setup**: the IVC commitments and the
-> decider both draw on one _universal_ BN254 Powers-of-Tau, so adding or
-> extending a chain circuit needs no new ceremony. (Sonobe's on-chain decider
-> requires KZG over a pairing-friendly curve, which is why the _deployed_ IVC
-> commits with KZG over BN254 rather than transparent IPA over Pasta; because the
-> prover trait is proof-system agnostic, a transparent **IPA-over-Pasta** IVC
-> remains a supported alternative backend, trading the cheap EVM decider for full
-> transparency.) The **Rust code now implements this target stack**: the
-> `framework`, `circuits`, and `relayer` crates fold the chain steps **and** the
-> co-folded event step into one Sonobe **HyperNova** accumulator over
-> **BN254/Grumpkin** and wrap it in a **single Groth16** decider that **verifies
-> end-to-end** (`circuits::end_to_end_co_fold`). The earlier two-proof prototype
-> (`Nova` + separate `Groth16EventProver`) has been removed. **Verifier
-> generation is done:** `SonobeChainProver::render_solidity_verifier` emits the
-> Sonobe Nova-CycleFold/Groth16 decider Solidity verifier (`NovaDecider`), which
-> **pins the on-chain calldata layout** (the unified IVC state surfaces via the
-> verifier's `verifyOpaqueNovaProofWithInputs(steps, z0, zN, proof[25])` entry
-> point); `BridgeDest.sol`, the encoder, and the relayer `submit` ABI are now
-> finalised against it. Points still resolved at deploy time are marked
-> **‹design›**.
+> **Status — working prototype, deployed on testnet.** The `framework`,
+> `circuits`, and `relayer` crates fold source-chain block headers **and** a
+> co-folded event-inclusion step into one Sonobe **Nova-CycleFold** accumulator
+> over the **BN254/Grumpkin** cycle with **KZG** commitments, then wrap the whole
+> accumulator in a **single Groth16/BN254 decider** that **verifies end-to-end**
+> (`circuits::end_to_end_co_fold`). `SonobeChainProver::render_solidity_verifier`
+> emits the matching **`NovaDecider`** Solidity verifier, which **pins the
+> on-chain calldata layout** (the unified IVC state surfaces via the verifier's
+> `verifyOpaqueNovaProofWithInputs(steps, z0, zN, proof[25])` entry point);
+> `BridgeDest.sol`, the ABI encoder, and the relayer `submit` path are all
+> finalised against it. The bridge has been deployed and exercised on a
+> **Sepolia → Hoodi** testnet pair.
+>
+> Its headline property is **no per-circuit trusted setup**: the IVC's KZG
+> commitments and the Groth16 decider both draw on one _universal_ BN254
+> Powers-of-Tau, so adding or extending a chain circuit needs no new ceremony.
+> Because the prover trait is proof-system agnostic, a transparent
+> **IPA-over-Pasta** IVC remains an admissible alternative backend, trading the
+> cheap EVM decider for full transparency. Folding with **Nova** rather than
+> HyperNova is a deliberate deployability choice: Sonobe ships an on-chain
+> (Solidity) decider verifier only for the Nova-CycleFold decider, so Nova is
+> what makes the bridge verifiable on the EVM today; a HyperNova/CCS backend is
+> noted as future work (§8.5 neighbours) but is not part of the shipped system.
 
 ## 1. Cryptographic protocol
 
-The framework folds the chain and the event into **one** HyperNova
+The framework folds the chain and the event into **one** Nova-CycleFold
 accumulator and wraps it in a single decider:
 
 ```text
@@ -61,7 +58,7 @@ accumulator and wraps it in a single decider:
         │          │                │
         ▼          ▼                ▼
     ┌──────┐   ┌──────┐     ┌──────────────┐
-    │ Fold │─► │ Fold │─►…─►│ Fold (event) │   one HyperNova accumulator
+    │ Fold │─► │ Fold │─►…─►│ Fold (event) │   one Nova-CycleFold accumulator
     └──────┘   └──────┘     └──────────────┘   (chain steps + final event step)
                                    │
                                    ▼
@@ -76,8 +73,8 @@ accumulator and wraps it in a single decider:
 The construction folds two relations into one accumulator:
 
 - **chain relation** — an incrementally verifiable computation (IVC) over
-  source-chain block headers, folded over CCS on the BN254/Grumpkin cycle with
-  KZG commitments (a transparent IPA-over-Pasta backend is a supported alternative). After folding `N` headers the accumulator attests to a final
+  source-chain block headers, folded with Nova over the BN254/Grumpkin cycle with
+  KZG commitments (a transparent IPA-over-Pasta backend is an admissible alternative). After folding `N` headers the accumulator attests to a final
   state vector `z_N`. The IVC is anchored at a deployer-configured `z_0`
   (the _genesis_) so it cannot attest to a synthetic chain that does not
   descend from the anchor.
@@ -132,10 +129,10 @@ EVM decider.)
 | Component        | Choice                          | Rationale                                                                                                                                                                                |
 | ---------------- | ------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | IVC commitment   | KZG over BN254 (Grumpkin cycle) | No per-circuit trusted setup; one universal Powers-of-Tau shared with the decider; required by Sonobe's on-chain decider (transparent IPA-over-Pasta is a supported alternative backend) |
-| Folding scheme   | HyperNova (via Sonobe)          | Folds the chain steps **and** a final event step into one accumulator over CCS; no per-step SNARK overhead                                                                               |
-| Circuit frontend | Halo2 PLONKish / CCS            | Both the chain step and the event are CCS relations folded by HyperNova; no R1CS translation                                                                                             |
+| Folding scheme   | Nova-CycleFold (via Sonobe)     | Folds the chain steps **and** a final event step into one accumulator; no per-step SNARK overhead. Nova (not HyperNova) is what Sonobe ships an on-chain Solidity decider for            |
+| Circuit frontend | arkworks R1CS                   | Both the chain step and the event are R1CS relations in one unified step circuit, folded by Nova                                                                                        |
 | Curve cycling    | CycleFold                       | Minimises non-native arithmetic when alternating BN254/Grumpkin across folding steps                                                                                                     |
-| On-chain decider | Groth16 over BN254              | One decider wraps the whole accumulator; EVM pairing precompiles (~280k gas); a _universal_ Powers-of-Tau, not a per-circuit setup                                                       |
+| On-chain decider | Groth16 over BN254              | One decider wraps the whole accumulator; EVM pairing precompiles (≈948k gas as deployed with `z_len = 10`; Sonobe's ~280k headline is `z_len = 1` — see §9.2); a _universal_ Powers-of-Tau, not a per-circuit setup |
 | In-circuit hash  | Poseidon                        | 50–100× fewer constraints than SHA-256 in PLONKish; used for header chaining and nullifiers                                                                                              |
 
 The KZG-to-Groth16 pipeline is the single most significant trust-related
@@ -577,23 +574,23 @@ forwards `state_len` and `generate_step_constraints` to the inner
 `ChainCircuit::step_constraints`, lifting the chain-agnostic trait into
 whatever shape the proving backend requires.
 
-Because a HyperNova accumulator folds instances of a **single** CCS, the chain
-and event relations are fused into **one** step circuit here:
+Because a Nova accumulator folds instances of a **single** relaxed-R1CS
+relation, the chain and event relations are fused into **one** step circuit here:
 `generate_step_constraints` carries a step-type selector and dispatches to
 `ChainCircuit::step_constraints` on header steps and to
 `EventCircuit::event_constraints` on the final event step. The two framework
 traits stay separate for developer ergonomics; the adapter is what unifies them
-into the one CCS Sonobe folds — there is no second, heterogeneous CCS.
+into the one step relation Sonobe folds — there is no second, heterogeneous
+circuit.
 
-In the target stack the backend is **Sonobe's HyperNova** folding scheme:
-`ChainFCircuit` implements Sonobe's `FCircuit` and Sonobe converts the
-R1CS step relation into CCS for multi-folding over the BN254/Grumpkin cycle. The
-chain step circuit therefore keeps the arkworks constraint-system surface
-the `ChainCircuit` trait already exposes — only the _folding scheme_ changes
-(Nova→HyperNova; the BN254/Grumpkin cycle and KZG commitments are retained), not the
-trait. ‹design› A literal Halo2-PLONKish _chain_ frontend would be a
-deeper change and is not required, since HyperNova folds the existing CCS
-relation derived from the FCircuit.
+The backend is **Sonobe's Nova-CycleFold** folding scheme: `ChainFCircuit`
+implements Sonobe's `FCircuit`, and Sonobe folds the resulting relaxed-R1CS step
+relation over the BN254/Grumpkin cycle via NIFS with KZG commitments. The chain
+step circuit keeps the arkworks constraint-system surface the `ChainCircuit`
+trait already exposes. A HyperNova/CCS backend would change only the _folding
+scheme_, not the trait surface; it is noted as future work and is not part of the
+shipped system, because Sonobe generates an on-chain Solidity decider only for
+the Nova-CycleFold decider.
 
 ### 3.3 `EthEventCircuit` and the co-folded event relation
 
@@ -614,8 +611,8 @@ projection, the off-circuit Poseidon nullifier computation, and the
 `event_constraints` relation. That relation is expressed over the **same
 BN254 scalar field as the chain steps** (an arkworks constraint synthesizer,
 `EthEventSynth`), so it is fused into the **single step circuit** Sonobe folds
-and applied as the **final fold step** — natively, over one CCS, with no
-non-native recursion and no separate event CCS. There is no
+and applied as the **final fold step** — natively, over one step relation, with no
+non-native recursion and no separate event circuit. There is no
 separate event proof and no separate event prover: the chain prover's
 `fold_event` runs that final step and the single decider attests to the whole
 accumulator.
@@ -740,9 +737,9 @@ Two call sites disagreeing on these numbers would silently produce
 mismatched nullifiers — keeping them in one function eliminates that
 hazard.
 
-Both the chain accumulator (folded by Sonobe HyperNova) and the event
+Both the chain accumulator (folded by Sonobe Nova) and the event
 relation (co-folded into the same accumulator) operate on the BN254 scalar field, so a
-single Poseidon config covers the entire reference design.
+single Poseidon config covers the entire reference implementation.
 
 ---
 
@@ -770,9 +767,9 @@ following:
    implementation.
 5. **Build the prover.** Wrap your `ChainCircuit` in the framework's
    FCircuit adapter, hand it to a `ChainProver` impl over the folding
-   scheme of your choice. The reference design uses **HyperNova** over
-   CCS; because `ChainProver` is generic over any `ChainCircuit`, the
-   same prover backend is reused for a new chain rather than
+   scheme of your choice. The reference implementation uses **Nova**
+   over the BN254/Grumpkin cycle; because `ChainProver` is generic over any
+   `ChainCircuit`, the same prover backend is reused for a new chain rather than
    reimplemented.
 
 That is the complete recipe. The pipeline, the encoder, the event
@@ -828,7 +825,8 @@ Its `submit` shape is the canonical wire format the relayer + encoder
 target; its `IDeciderVerifier` interface matches the **Sonobe-generated
 `NovaDecider`** verifier for the co-folded accumulator (chain + event), so that
 decider contract drops in unchanged. (The decider is a Groth16/BN254 SNARK,
-so one pairing-based verification — ~280k gas — covers _both_ relations.) The
+so one pairing-based verification — ≈948k gas as deployed (§9.2) — covers _both_
+relations.) The
 verifier and this interface are emitted by
 `SonobeChainProver::render_solidity_verifier` (see `contracts/src/NovaDecider.sol`),
 which is what pins the layout below.
@@ -1244,7 +1242,7 @@ compatibility).
 ### 9.1 Benchmarking the heavy proofs
 
 The folding-scheme integration tests dominate the resource budget:
-HyperNova and Decider _preprocessing_ for the BN254/Grumpkin cycle need tens of GB
+Nova and Decider _preprocessing_ for the BN254/Grumpkin cycle need tens of GB
 of RAM and minutes of compute. They are `#[ignore]`d out of the default
 `cargo test` budget and exercised on a dedicated machine (a GCP VM,
 12 vCPU / ~252 GB RAM, is what these figures were captured on).
@@ -1498,9 +1496,13 @@ Running that published image is covered in §11.4 — note in particular that th
 CI image carries **no real proving params** (they are gitignored, so the CI
 checkout has none) and must be supplied at run time.
 
-> **Repo note:** `contracts/lib/` (forge-std + OpenZeppelin) and `Cargo.lock` are
-> committed (vendored), so a fresh clone builds offline — CI needs no
-> `forge install` or submodule step, and Rust builds are reproducible.
+> **Repo note:** `contracts/lib/` (forge-std + OpenZeppelin) are pinned git
+> submodules and `Cargo.lock` is committed, so builds are reproducible. The
+> `contracts` job checks out with `submodules: recursive` before `forge build`;
+> a local clone needs `--recursive` (or `git submodule update --init
+> --recursive`) — see §9. The arkworks/Sonobe forks under `vendor/` are committed
+> in-tree (they are patched, not upstream), so the Rust build needs no extra
+> fetch.
 
 ### 11.4 Running the relayer (deployment & secrets)
 
